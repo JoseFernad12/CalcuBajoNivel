@@ -59,6 +59,36 @@ proc AgregarEntrada uses ebx esi edi, texto,caracter
     jz .anexar
     cmp byte [esi+ebx-1],'%'
     je .rechazar
+    ; Limitar a 2 decimales por numero: buscar el '.' del numero actual
+    ; (se detiene en el operador binario o al inicio del buffer).
+    mov ecx,ebx
+    dec ecx
+.dec_scan:
+    cmp ecx,0
+    jl .dec_no_dot
+    mov al,[esi+ecx]
+    cmp al,'.'
+    je .dec_found
+    cmp al,'+'
+    je .dec_no_dot
+    cmp al,'-'
+    je .dec_no_dot
+    cmp al,'X'
+    je .dec_no_dot
+    cmp al,'/'
+    je .dec_no_dot
+    cmp al,'%'
+    je .dec_no_dot
+    dec ecx
+    jmp .dec_scan
+.dec_found:
+    ; ecx = indice del '.', digitos tras el = ebx - ecx - 1
+    mov eax,ebx
+    sub eax,ecx
+    dec eax
+    cmp eax,2
+    jae .rechazar
+.dec_no_dot:
     ; Evitar 0002; conservar ceros despues del separador.
     cmp byte [esi+ebx-1],'0'
     jne .anexar
@@ -125,12 +155,21 @@ proc AgregarEntrada uses ebx esi edi, texto,caracter
     inc ebx
     jmp .anexar
 .porcentaje:
-    ; The last available position is reserved for a digit.
+    ; Se reserva la ultima posicion del buffer para el terminador.
     cmp ebx,MAX_ENTRADA-1
     jae .rechazar
     test ebx,ebx
     jz .rechazar
     mov al,[esi+ebx-1]
+    cmp al,'%'
+    jne .porcentaje_digito
+    ; Ya hay un %: permitir un segundo % como maximo.
+    cmp ebx,2
+    jb .anexar                  ; "X%" -> cabe un segundo %
+    cmp byte [esi+ebx-2],'%'
+    je .rechazar                ; "%%" ya presente -> rechazar el tercero
+    jmp .anexar
+.porcentaje_digito:
     cmp al,'0'
     jb .rechazar
     cmp al,'9'

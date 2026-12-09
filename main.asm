@@ -137,7 +137,6 @@ proc WndProc hwnd,wmsg,wparam,lparam
     invoke DefWindowProc,[hwnd],[wmsg],[wparam],[lparam]
     ret
 
-
 .crear:
 
     stdcall CrearControles,[hwnd]

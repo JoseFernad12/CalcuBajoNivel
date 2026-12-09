@@ -176,9 +176,12 @@ proc LeerNumero uses ebx esi edi, texto
 .porcentaje:
     cmp byte [esi],'%'
     jne .delimitador
-    fidiv dword [CalcCien]
     mov ecx,1
+.porcentaje_loop:
+    fidiv dword [CalcCien]
     inc esi
+    cmp byte [esi],'%'
+    je .porcentaje_loop
 .delimitador:
     mov al,[esi]
     test al,al
