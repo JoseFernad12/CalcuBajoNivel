@@ -1,12 +1,22 @@
-; Evaluate at most one binary operator, with independently signed operands.
+; Evaluate a complete expression with multiplicative precedence:
+;   termino := number (('X'|'/') number)*
+;   expresion := termino (('+'|'-') termino)*
 ; EAX: 0 = incomplete, 1 = result, 2 = error. Output is always terminated.
+; Division by zero is recorded and reported only when the expression is complete,
+; so incomplete input still leaves the result empty.
 ; Preserve the caller's complete x87 environment, including on error paths.
 proc EvaluarExpresion uses ebx esi edi, texto,salida
     locals
         estadoFPU rb 108
-        valorA dt ?
-        valorB dt ?
+        termino dt ?
+        acumulado dt ?
+        valor dt ?
         operacion dd ?
+        operadorAditivo dd ?
+        puntero dd ?
+        huboOperador dd ?
+        divisionCero dd ?
+        porcentajePrimero dd ?
     endl
     lea eax,[estadoFPU]
     fnsave [eax]
@@ -25,60 +35,102 @@ proc EvaluarExpresion uses ebx esi edi, texto,salida
     stdcall LeerNumero,esi
     cmp eax,1
     jne .estado_numero
-    fstp tword [valorA]
+    fstp tword [termino]
+    mov [porcentajePrimero],ecx
+    mov [puntero],edx
+    fldz
+    fstp tword [acumulado]
+    mov [operadorAditivo],'+'
+    mov [huboOperador],0
+    mov [divisionCero],0
+.bucle:
+    mov edx,[puntero]
     movzx ebx,byte [edx]
     test ebx,ebx
-    jnz .operador
-    ; A plain first operand is not yet an a op b expression.
-    test ecx,ecx
-    jz .incompleta
-    fld tword [valorA]
-    jmp .formato
-.operador:
+    jz .fin_expresion
     cmp bl,'+'
-    je .segundo
+    je .operador_valido
     cmp bl,'-'
-    je .segundo
+    je .operador_valido
     cmp bl,'X'
-    je .segundo
+    je .operador_valido
     cmp bl,'/'
     jne .sintaxis
-.segundo:
+.operador_valido:
     mov [operacion],ebx
+    mov [huboOperador],1
     inc edx
     stdcall LeerNumero,edx
     cmp eax,1
     jne .estado_numero
-    fstp tword [valorB]
-    cmp byte [edx],0
-    jne .sintaxis
+    fstp tword [valor]
+    mov [puntero],edx
+    cmp [operacion],'X'
+    je .multiplicar
     cmp [operacion],'/'
-    jne .calcular
-    fld tword [valorB]
+    je .dividir
+    jmp .aditivo
+.multiplicar:
+    fld tword [termino]
+    fld tword [valor]
+    fmulp st1,st0
+    fstp tword [termino]
+    jmp .bucle
+.dividir:
+    fld tword [valor]
     ftst
     fnstsw ax
     sahf
     fstp st0
-    je .division_cero
-.calcular:
-    fld tword [valorA]
-    fld tword [valorB]
-    cmp [operacion],'+'
-    je .sumar
-    cmp [operacion],'-'
-    je .restar
-    cmp [operacion],'X'
-    je .multiplicar
+    je .divisor_cero
+    fld tword [termino]
+    fld tword [valor]
     fdivp st1,st0
+    fstp tword [termino]
+    jmp .bucle
+.divisor_cero:
+    mov [divisionCero],1
+    ; Keep parsing so a later incomplete token still takes precedence.
+    fldz
+    fstp tword [termino]
+    jmp .bucle
+.aditivo:
+    fld tword [acumulado]
+    fld tword [termino]
+    cmp [operadorAditivo],'-'
+    je .aditivo_restar
+    faddp st1,st0
+    jmp .aditivo_guardar
+.aditivo_restar:
+    fsubp st1,st0
+.aditivo_guardar:
+    fstp tword [acumulado]
+    fld tword [valor]
+    fstp tword [termino]
+    mov eax,[operacion]
+    mov [operadorAditivo],eax
+    jmp .bucle
+.fin_expresion:
+    cmp [huboOperador],0
+    jne .cerrar_expresion
+    ; A lone first operand is incomplete unless it has a percent suffix.
+    cmp [porcentajePrimero],0
+    je .incompleta
+    cmp [divisionCero],0
+    jne .division_cero
+    fld tword [termino]
     jmp .formato
-.sumar:
+.cerrar_expresion:
+    cmp [divisionCero],0
+    jne .division_cero
+    fld tword [acumulado]
+    fld tword [termino]
+    cmp [operadorAditivo],'-'
+    je .cerrar_restar
     faddp st1,st0
     jmp .formato
-.restar:
+.cerrar_restar:
     fsubp st1,st0
-    jmp .formato
-.multiplicar:
-    fmulp st1,st0
 .formato:
     stdcall FormatearResultado,[salida]
     jmp .fin
